@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: BridgePatcher Support Discussions
+    url: https://github.com/orgs/bridgepatcher/discussions
+    about: General BridgePatcher and macOS Tahoe T2 installation support
+  - name: T2TahoeFixup Kext Issues
+    url: https://github.com/cook0001/T2TahoeFixup/issues
+    about: Report kernel extension issues specific to T2TahoeFixup

@@ -1,0 +1,132 @@
+name: CI - Validate T2 Recovery EFIs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-shell:
+    name: Lint, Shell Syntax & Unit Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
+      - name: Check Restore-T2-EFI.command syntax
+        run: zsh -n scripts/Restore-T2-EFI.command
+
+      - name: Compile Python sources and run host-independent unit tests
+        run: |
+          python3 -m compileall -q scripts tests
+          python3 -W error -m unittest tests/test_test_cycle.py tests/test_restore_script.py -v
+
+  build-validate-arm64:
+    name: Build & Validate 10 T2 Recovery EFIs (arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    continue-on-error: true
+    permissions: &build-perms
+      contents: read
+    outputs: &build-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &build-steps
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pinned BridgePatcher baseline
+        id: baseline
+        run: |
+          set -euo pipefail
+          {
+            echo "repo=$(jq -r '.source.repository' baseline.json)"
+            echo "commit=$(jq -r '.source.commit' baseline.json)"
+            echo "pyver=$(jq -r '.source.python_version' baseline.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned BridgePatcher baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.baseline.outputs.repo }}
+          ref: ${{ steps.baseline.outputs.commit }}
+          path: upstream-bridgepatcher
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ steps.baseline.outputs.pyver }}
+
+      - name: Run full test suite and build all 10 Recovery EFIs
+        run: |
+          set -euo pipefail
+          zsh -n scripts/Restore-T2-EFI.command
+          PYTHONPATH="$PWD/upstream-bridgepatcher/.bridgepatcher-venv/lib/python3.13/site-packages" \
+            BRIDGEPATCHER_ROOT="$PWD/upstream-bridgepatcher" \
+            python3 -m unittest discover -s tests -v
+          PYTHONPATH="$PWD/upstream-bridgepatcher/.bridgepatcher-venv/lib/python3.13/site-packages" \
+            python3 scripts/build_recovery_efis.py \
+              --bridgepatcher-root "$PWD/upstream-bridgepatcher" \
+              --out-dir "$PWD/dist" \
+              --include-script "$PWD/scripts/Restore-T2-EFI.command"
+          (cd "$PWD/dist" && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Upload built Recovery EFIs artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: T2-Recovery-EFIs-CI
+          path: dist/
+          retention-days: 14
+          overwrite: true
+
+      - name: Mark passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark ran
+        id: ran
+        if: always()
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  build-validate-intel:
+    name: Build & Validate 10 T2 Recovery EFIs (Intel fallback)
+    needs: build-validate-arm64
+    if: "!cancelled() && needs.build-validate-arm64.outputs.ran != 'true'"
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    permissions: *build-perms
+    outputs: *build-outputs
+    steps: *build-steps
+
+  build-validate:
+    name: Build & Validate 10 T2 Recovery EFIs
+    needs: [build-validate-arm64, build-validate-intel]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify macOS build passed
+        if: needs.build-validate-arm64.outputs.passed != 'true' && needs.build-validate-intel.outputs.passed != 'true'
+        run: |
+          echo "::error::macOS build/validation failed or could not acquire a runner"
+          exit 1

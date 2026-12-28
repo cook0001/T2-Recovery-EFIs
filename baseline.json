@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "min_verified_models": 3,
+  "source": {
+    "repository": "bridgepatcher/BridgePatcher",
+    "release_tag": "4.0.0.2024000",
+    "commit": "452df56657ed3bee517eb1acb1ff9bfe52b68337",
+    "python_version": "3.13.17",
+    "opencore_version": "1.0.9",
+    "lilu_version": "1.7.2",
+    "t2tahoefixup_version": "1.2.0",
+    "t2wlan_version": "1.2.0"
+  },
+  "notes": "Known-good T2 baseline from BridgePatcher 4.0.0 beta 24 (T2TahoeFixup 1.2.0, OpenCore 1.0.9, BridgeVersion.bin cold-boot fix, HibernateMode=None, SSV-safe BCM4355/BCM4377b Wi-Fi, FeatureUnlock blocked on T2)."
+}

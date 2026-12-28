@@ -1,0 +1,8 @@
+dist/
+build/
+upstream-bridgepatcher/
+__pycache__/
+*.pyc
+.DS_Store
+._*
+.pytest_cache/

@@ -1,0 +1,211 @@
+name: Publish Test Cycle (RC)
+
+on:
+  push:
+    tags:
+      - "v*-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Prerelease test-cycle tag to publish (e.g. v1.0.0-rc.1)"
+        required: true
+        type: string
+      min_verified:
+        description: "Minimum verified dropped T2 models for READY status (1-10)"
+        required: false
+        default: "3"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: test-cycle-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-cycle-arm64:
+    name: Build, Attest, Publish RC & Open Test Cycle (arm64)
+    runs-on: macos-15
+    timeout-minutes: 25
+    continue-on-error: true
+    permissions: &rc-perms
+      contents: write
+      id-token: write
+      attestations: write
+      issues: write
+    outputs: &rc-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &rc-steps
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate RC tag and read baseline.json
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_MIN_VERIFIED: ${{ inputs.min_verified }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::Test cycle tag '$TAG' must match vX.Y.Z-rc.N."
+            exit 1
+          fi
+
+          BASELINE_MIN="$(jq -r '.min_verified_models' baseline.json)"
+          MIN_VERIFIED="${INPUT_MIN_VERIFIED:-$BASELINE_MIN}"
+          if ! [[ "$MIN_VERIFIED" =~ ^[0-9]+$ ]] || [ "$MIN_VERIFIED" -lt 1 ] || [ "$MIN_VERIFIED" -gt 10 ]; then
+            echo "::error::min_verified must be an integer between 1 and 10."
+            exit 1
+          fi
+
+          TAG_BASE="${TAG#v}"
+          TAG_BASE="${TAG_BASE%%-*}"
+          VERSION="$(jq -r '.version' baseline.json)"
+          if [ "$TAG_BASE" != "$VERSION" ]; then
+            echo "::error::Tag base version '$TAG_BASE' does not match baseline.json version '$VERSION'."
+            exit 1
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "min_verified=$MIN_VERIFIED"
+            echo "source_repo=$(jq -r '.source.repository' baseline.json)"
+            echo "source_commit=$(jq -r '.source.commit' baseline.json)"
+            echo "source_pyver=$(jq -r '.source.python_version' baseline.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned BridgePatcher baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.meta.outputs.source_repo }}
+          ref: ${{ steps.meta.outputs.source_commit }}
+          path: upstream-bridgepatcher
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ steps.meta.outputs.source_pyver }}
+
+      - name: Run tests, build all 10 Recovery EFIs, and verify checksums
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          zsh -n scripts/Restore-T2-EFI.command
+          PYTHONPATH="$PWD/upstream-bridgepatcher/.bridgepatcher-venv/lib/python3.13/site-packages" \
+            BRIDGEPATCHER_ROOT="$PWD/upstream-bridgepatcher" \
+            python3 -m unittest discover -s tests -v
+          PYTHONPATH="$PWD/upstream-bridgepatcher/.bridgepatcher-venv/lib/python3.13/site-packages" \
+            python3 scripts/build_recovery_efis.py \
+              --bridgepatcher-root "$PWD/upstream-bridgepatcher" \
+              --out-dir "$PWD/dist" \
+              --release-tag "$RELEASE_TAG" \
+              --include-script "$PWD/scripts/Restore-T2-EFI.command"
+          (cd "$PWD/dist" && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/T2-Recovery-EFI-*.zip
+            dist/Restore-T2-EFI.command
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ZIPS=(dist/T2-Recovery-EFI-*.zip)
+          if [ "${#ZIPS[@]}" -ne 10 ]; then
+            echo "::error::Expected 10 Recovery EFI ZIPs, found ${#ZIPS[@]}."
+            exit 1
+          fi
+          ARGS=(--prerelease --title "$RELEASE_TAG" --generate-notes)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ARGS+=(--target "$TARGET_SHA")
+          fi
+          gh release create "$RELEASE_TAG" "${ARGS[@]}" \
+            "${ZIPS[@]}" dist/Restore-T2-EFI.command dist/SHA256SUMS.txt
+
+      - name: Open or update Test Cycle tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          MIN_VERIFIED: ${{ steps.meta.outputs.min_verified }}
+        run: |
+          set -euo pipefail
+          gh label create "test-cycle" --color "1d76db" --description "RC hardware testing cycle tracking issue" --force
+          gh label create "hardware-test-report" --color "0e8a16" --description "Real-hardware T2 recovery boot/restore report" --force
+          gh label create "verified-report" --color "5319e7" --description "Maintainer-verified hardware test report" --force
+
+          gh api --paginate --slurp "repos/${REPO_FULL}/issues?labels=hardware-test-report&state=all&per_page=100" \
+            | jq 'add // [] | map(select(has("pull_request") | not))' > "$RUNNER_TEMP/reports.json"
+
+          python3 scripts/test_cycle.py render-cycle \
+            --repo "$REPO_FULL" \
+            --tag "$RELEASE_TAG" \
+            --reports-json "$RUNNER_TEMP/reports.json" \
+            --baseline baseline.json \
+            --min-verified "$MIN_VERIFIED" \
+            --out "$RUNNER_TEMP/cycle.md"
+
+          TITLE="Test Cycle: ${RELEASE_TAG}"
+          EXISTING="$(gh api --paginate --slurp "repos/${REPO_FULL}/issues?labels=test-cycle&state=open&per_page=100" \
+            | jq -r --arg title "$TITLE" 'add // [] | map(select(.title == $title)) | .[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --body-file "$RUNNER_TEMP/cycle.md"
+          else
+            gh issue create --title "$TITLE" --label "test-cycle" --body-file "$RUNNER_TEMP/cycle.md"
+          fi
+
+      - name: Mark passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark ran
+        id: ran
+        if: always()
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  test-cycle-intel:
+    name: Build, Attest, Publish RC & Open Test Cycle (Intel fallback)
+    needs: test-cycle-arm64
+    if: "!cancelled() && needs.test-cycle-arm64.outputs.ran != 'true'"
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    permissions: *rc-perms
+    outputs: *rc-outputs
+    steps: *rc-steps
+
+  test-cycle:
+    name: Publish Test Cycle (RC)
+    needs: [test-cycle-arm64, test-cycle-intel]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify macOS build passed
+        if: needs.test-cycle-arm64.outputs.passed != 'true' && needs.test-cycle-intel.outputs.passed != 'true'
+        run: |
+          echo "::error::RC build/publish failed or could not acquire a runner"
+          exit 1
