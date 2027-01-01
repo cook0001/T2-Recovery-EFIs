@@ -65,6 +65,17 @@ Every archive is built from [`baseline.json`](./baseline.json) with:
 - Authentic SMBIOS pass-through (`UpdateSMBIOS = false`, empty serial, MLB, ROM, and UUID).
 - `SecureBootModel = Disabled`, `DmgLoading = Any`, `ApECID = 0`, `DisableIoMapper = false`, `DisableIoMapperMapping = false`, `HibernateMode = None`, `BridgeVersion.bin`, and BridgePatcher's T2 default `csr-active-config = 0x0803` (SSV stays sealed with zero root patching).
 
+## Troubleshooting
+
+### `initproc failed to start` (`no dyld cache`) on `v1.0.0-rc.1`
+
+`v1.0.0-rc.1` is pinned to BridgePatcher `4.0.0.2024000` (`T2TahoeFixup 1.2.0`, targeting `j214kap`). It matches Tahoe volumes installed or OTA-updated under `T2TahoeFixup 1.2.0` (BridgePatcher `beta 1`–`beta 21` and `beta 24+`, or `T2-OCLP-RnD 3.0.0-t2-beta.7`).
+
+If your Tahoe volume was installed or OTA-updated under `T2TahoeFixup 1.2.1` (BridgePatcher `beta 22`–`beta 23` or `T2-OCLP-RnD 3.0.0-t2-beta.6`) on one of the four models whose target changed (`iMacPro1,1 -> j185fap`, `Macmini8,1 -> j185ap`, `MacBookPro15,1` / `MacBookPro15,3 -> j152fap`), Preboot only holds `apticket.<target>.im4m` and booting with `1.2.0` fails with `initproc failed to start`:
+
+- **Workaround until `v1.0.0-rc.2`**: Copy the RC1 recovery EFI to a FAT32 USB drive and replace only `EFI/OC/Kexts/T2TahoeFixup.kext` with `T2TahoeFixup 1.2.1` (or `v1.2.2-rc.1` from [cook0001/T2TahoeFixup](https://github.com/cook0001/T2TahoeFixup/releases)).
+- **Forward fix**: `v1.0.0-rc.2` will pin `T2TahoeFixup 1.2.2` (per-model target with automatic `j214kap` legacy fallback, tracked in [cook0001/T2TahoeFixup#35](https://github.com/cook0001/T2TahoeFixup/issues/35)) so a single recovery EFI boots both `1.2.0`-sealed and `1.2.1`-sealed volumes.
+
 ## Hardware Verification and Updates
 
 Updates to [`baseline.json`](./baseline.json) are never promoted straight to `latest`:
