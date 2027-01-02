@@ -2,6 +2,8 @@
 
 Known-good, reproducibly built OpenCore Recovery EFIs and a macOS Recovery Terminal restore script for the 10 Intel T2 Macs dropped from macOS 26 Tahoe.
 
+Overview and T2 Tahoe guide: [t2oclp.patchcraft.dev/t2-drivers.html](https://t2oclp.patchcraft.dev/t2-drivers.html#t2-recovery-efis) · [Models & Troubleshooting](https://t2oclp.patchcraft.dev/t2-tahoe-guide.html)
+
 These archives are built in GitHub Actions from a pinned, hardware-verified `bridgepatcher/BridgePatcher` commit recorded in [`baseline.json`](./baseline.json), validated with `ocvalidate`, published with `SHA256SUMS.txt` and Sigstore build provenance attestations, and updated only after at least **3 distinct dropped T2 models** pass real-hardware testing on an RC cycle.
 
 ## Intended Use
