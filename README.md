@@ -42,6 +42,14 @@ What `Restore-T2-EFI.command` does:
 5. Plug the USB drive into the T2 Mac, hold `Option` at startup, select `EFI Boot` for the USB drive, and boot your existing macOS Tahoe volume.
 6. Once back at the desktop, open BridgePatcher to rebuild and reinstall OpenCore onto your internal disk.
 
+## Option 3: T2 S4 Standby Sleep/Wake Test Helper (`T2-S4-Sleep-Test.command`)
+
+For controlled S4 Standby (`type 5`) testing on an existing OpenCore EFI without hand-editing `EFI/OC/config.plist`, [`scripts/T2-S4-Sleep-Test.command`](./scripts/T2-S4-Sleep-Test.command) uses only stock macOS tools (`zsh`, `PlistBuddy`, `plutil`, `diskutil`, `pmset`, `nvram`, `log`) to:
+- Snapshot the working internal `EFI/` locally (`/Users/Shared/T2-S4-Sleep-Test/`) and mirror an immutable `config.plist.t2s4-baseline.bak` + SHA-256 directly onto the ESP, plus optionally create a bootable external FAT32 USB escape hatch (`LauncherOption = Disabled`).
+- Switch cleanly between the saved baseline, `Test B1` (`ConnectDrivers = false`, `DisableWatchDog = true`), and `Test B2` (`ForceBooterSignature = true`, `HibernateSkipsPicker = true`, temporary removal of the four `#1148` hibernate `NVRAM -> Delete` keys) with `plutil -lint`, read-back verification, and an exact unified diff before writing.
+- Roll back to the SHA-256-verified baseline `config.plist` from macOS Tahoe, a dual-booted native macOS installation, or macOS Recovery Terminal (`Command+R`).
+- Collect redacted sleep/wake, battery, NVRAM, kernel `PMRD`/hibernate, `ResetCounter`, and OpenCore logs into a shareable text report.
+
 ## Supported Dropped Intel T2 Models
 
 | Model | Archive | Notes |

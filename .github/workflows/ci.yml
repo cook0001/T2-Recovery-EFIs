@@ -29,13 +29,15 @@ jobs:
       - name: Install zsh
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
 
-      - name: Check Restore-T2-EFI.command syntax
-        run: zsh -n scripts/Restore-T2-EFI.command
+      - name: Check shell script syntax
+        run: |
+          zsh -n scripts/Restore-T2-EFI.command
+          zsh -n scripts/T2-S4-Sleep-Test.command
 
       - name: Compile Python sources and run host-independent unit tests
         run: |
           python3 -m compileall -q scripts tests
-          python3 -W error -m unittest tests/test_test_cycle.py tests/test_restore_script.py -v
+          python3 -W error -m unittest tests/test_test_cycle.py tests/test_restore_script.py tests/test_t2_s4_test.py -v
 
   build-validate-arm64:
     name: Build & Validate 10 T2 Recovery EFIs (arm64)
@@ -80,6 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           zsh -n scripts/Restore-T2-EFI.command
+          zsh -n scripts/T2-S4-Sleep-Test.command
           PYTHONPATH="$PWD/upstream-bridgepatcher/.bridgepatcher-venv/lib/python3.13/site-packages" \
             BRIDGEPATCHER_ROOT="$PWD/upstream-bridgepatcher" \
             python3 -m unittest discover -s tests -v
